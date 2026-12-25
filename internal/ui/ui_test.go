@@ -440,8 +440,9 @@ func TestDriverCardOffersInstallWhenMissing(t *testing.T) {
 	if err := tt.Click(locales.ReceiverDriverInstall()); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
-	// InstallDriver runs on a goroutine; wait for the call to land.
-	waitFor(t, func() bool { return b.has("InstallDriver") }, "InstallDriver")
+	// InstallDriver runs on a goroutine (install -> markConfigured -> RefreshDriver).
+	// Wait until it finishes writing config.json before t.TempDir() cleans up.
+	waitFor(t, func() bool { return b.has("InstallDriver") && m.store.Snapshot().Configured }, "InstallDriver")
 }
 
 func waitFor(t *testing.T, cond func() bool, what string) {
