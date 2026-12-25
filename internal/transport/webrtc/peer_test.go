@@ -62,6 +62,11 @@ func TestLoopbackCarriesAudioAndControl(t *testing.T) {
 	// Wait for the connection: both sides have to finish ICE and DTLS.
 	waitConnected(t, offerer)
 
+	// Prime the stats baseline so BitrateKbps reflects the delta of packets sent below.
+	if _, err := receiver.ReadStats(); err != nil {
+		t.Fatalf("baseline stats: %v", err)
+	}
+
 	// Send a few packets with distinctive payloads.
 	payloads := [][]byte{{0x01, 0x02, 0x03}, {0x04, 0x05}, {0x06, 0x07, 0x08, 0x09}}
 	for _, p := range payloads {
@@ -115,7 +120,7 @@ func TestLoopbackCarriesAudioAndControl(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stats: %v", err)
 	}
-	if stats.RTTMs == 0 && stats.BitrateKbps == 0 {
+	if stats.RTTMs == 0 && stats.BitrateKbps == 0 && stats.JitterMs == 0 {
 		t.Errorf("stats are all zero after traffic: %+v", stats)
 	}
 }

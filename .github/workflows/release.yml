@@ -42,7 +42,9 @@ jobs:
 
   client-macos:
     name: Build macOS Universal Client (.dmg)
-    runs-on: macos-latest
+    # macos-15-intel avoids the GitHub-hosted macOS arm64 runner capacity queue
+    # while still compiling the darwin/universal (arm64 + amd64) bundle and DMG.
+    runs-on: macos-15-intel
     needs: [version]
     steps:
       - name: Checkout
