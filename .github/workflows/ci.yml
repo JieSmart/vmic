@@ -36,8 +36,13 @@ jobs:
 
       - name: Run tests with race detector
         env:
-          CGO_ENABLED: "0"
+          CGO_ENABLED: "1"
         run: go test -race -count=1 ./...
+
+      - name: Run zero-cgo test verification
+        env:
+          CGO_ENABLED: "0"
+        run: go test -count=1 ./...
 
       - name: Verify cross-platform compilation
         if: runner.os == 'Linux'

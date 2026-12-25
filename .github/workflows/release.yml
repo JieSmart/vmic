@@ -133,7 +133,7 @@ jobs:
               go build -trimpath -ldflags="-s -w" -o "${STAGE}/${BIN}" ./cmd/vmic-relay
             cp LICENSE THIRD_PARTY_NOTICES.md deploy/vmic-relay/.env.example deploy/vmic-relay/docker-compose.yml "${STAGE}/"
             if [ "${OS}" = "windows" ]; then
-              (cd "${STAGE}" && zip -q "../vmic-relay-${VER}-${OS}-${ARCH}.zip" .)
+              (cd "${STAGE}" && zip -qr "../vmic-relay-${VER}-${OS}-${ARCH}.zip" .)
             else
               tar -C "${STAGE}" -czf "dist-relay/vmic-relay-${VER}-${OS}-${ARCH}.tar.gz" .
             fi
