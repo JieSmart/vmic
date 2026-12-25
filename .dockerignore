@@ -1,0 +1,9 @@
+# Build products and staged third-party trees never reach the build stage.
+# The image only needs the Go sources: the native libraries in resources/ are for
+# the desktop client, not the relay.
+build/
+.git/
+resources/
+native/rnnoise/
+*.dmg
+*.app

@@ -1,0 +1,227 @@
+name: Release Build (Client, Relay & Docker)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version string without leading v (e.g. 0.1.0); defaults to mygo.json version"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  version:
+    name: Resolve Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version
+        id: resolve
+        run: |
+          if [ -n "${{ inputs.version }}" ]; then
+            VER="${{ inputs.version }}"
+            VER="${VER#v}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          else
+            VER=$(python3 -c 'import json; print(json.load(open("mygo.json"))["version"])')
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VER}" >> "$GITHUB_OUTPUT"
+
+  client-macos:
+    name: Build macOS Universal Client (.dmg)
+    runs-on: macos-latest
+    needs: [version]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build macOS Universal app and DMG
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go tool mygo build -platform darwin/universal -version "${{ needs.version.outputs.version }}" -o build
+          ls -lh build/darwin-universal/
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-macos
+          path: build/darwin-universal/*.dmg
+          if-no-files-found: error
+
+  client-windows:
+    name: Build Windows amd64 Client (EXE & Installer)
+    runs-on: windows-latest
+    needs: [version]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Windows amd64 app and NSIS installer
+        shell: pwsh
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          $ver = "${{ needs.version.outputs.version }}"
+          go tool mygo build -platform windows/amd64 -version $ver -o build
+          New-Item -ItemType Directory -Force -Path dist-win | Out-Null
+          Get-ChildItem build\windows-amd64\*-setup-*.exe -ErrorAction SilentlyContinue | Copy-Item -Destination dist-win\
+          $portable = "dist-win\vmic-$ver-windows-amd64-portable.zip"
+          $files = Get-ChildItem build\windows-amd64\ -File | Where-Object { $_.Name -notlike "*-setup-*.exe" }
+          Compress-Archive -Path $files.FullName -DestinationPath $portable -Force
+          Get-ChildItem dist-win\
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-windows
+          path: dist-win/*
+          if-no-files-found: error
+
+  relay-binaries:
+    name: Build vmic-relay Server Binaries
+    runs-on: ubuntu-latest
+    needs: [version]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Cross-compile vmic-relay for Linux, macOS, and Windows
+        run: |
+          set -euo pipefail
+          VER="${{ needs.version.outputs.version }}"
+          mkdir -p dist-relay
+          for target in "linux/amd64" "linux/arm64" "darwin/arm64" "darwin/amd64" "windows/amd64"; do
+            OS="${target%/*}"
+            ARCH="${target#*/}"
+            STAGE="dist-relay/stage-${OS}-${ARCH}"
+            mkdir -p "${STAGE}"
+            BIN="vmic-relay"
+            [ "${OS}" = "windows" ] && BIN="vmic-relay.exe"
+            CGO_ENABLED=0 GOOS="${OS}" GOARCH="${ARCH}" \
+              go build -trimpath -ldflags="-s -w" -o "${STAGE}/${BIN}" ./cmd/vmic-relay
+            cp LICENSE THIRD_PARTY_NOTICES.md deploy/vmic-relay/.env.example deploy/vmic-relay/docker-compose.yml "${STAGE}/"
+            if [ "${OS}" = "windows" ]; then
+              (cd "${STAGE}" && zip -q "../vmic-relay-${VER}-${OS}-${ARCH}.zip" .)
+            else
+              tar -C "${STAGE}" -czf "dist-relay/vmic-relay-${VER}-${OS}-${ARCH}.tar.gz" .
+            fi
+            rm -rf "${STAGE}"
+          done
+          ls -lh dist-relay/
+
+      - name: Upload relay binary artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: relay-binaries
+          path: dist-relay/*
+          if-no-files-found: error
+
+  relay-docker:
+    name: Build & Push vmic-relay Multi-Arch Docker Image
+    runs-on: ubuntu-latest
+    needs: [version]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository_owner }}/vmic-relay
+          tags: |
+            type=raw,value=${{ needs.version.outputs.version }}
+            type=raw,value=v${{ needs.version.outputs.version }}
+            type=raw,value=latest
+            type=sha,prefix=sha-
+
+      - name: Build and push multi-arch Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/vmic-relay/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  release:
+    name: Publish GitHub Release
+    runs-on: ubuntu-latest
+    needs: [version, client-macos, client-windows, relay-binaries, relay-docker]
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-files
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-files/*
+          body: |
+            ## VMic ${{ needs.version.outputs.tag }}
+
+            ### Desktop Clients
+            - **macOS (Apple Silicon + Intel Universal)**: `vmic-${{ needs.version.outputs.version }}.dmg`
+            - **Windows (x64)**: `vmic-setup-${{ needs.version.outputs.version }}-amd64.exe` & `vmic-${{ needs.version.outputs.version }}-windows-amd64-portable.zip`
+
+            ### Relay Server (`vmic-relay`)
+            - Static binaries for Linux / macOS / Windows (`amd64`, `arm64`)
+            - Multi-arch Docker image (`linux/amd64`, `linux/arm64`):
+              ```bash
+              docker pull ghcr.io/${{ github.repository_owner }}/vmic-relay:${{ needs.version.outputs.tag }}
+              ```

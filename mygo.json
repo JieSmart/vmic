@@ -1,0 +1,23 @@
+{
+  "name": "VMic",
+  "slug": "vmic",
+  "identifier": "dev.jiesmart.vmic",
+  "version": "0.1.0",
+  "copyright": "© 2026 Jie",
+  "license": "GPL-3.0-or-later",
+  "main": "./cmd/vmic",
+  "icon": "resources/icon.png",
+  "out": "build",
+  "i18n": { "dir": "internal/i18n/locales", "source": "en-US" },
+  "macos": {
+    "minimumSystemVersion": "13.0",
+    "infoPlist": {
+      "NSMicrophoneUsageDescription": "VMic needs access to your microphone to project it to another device.",
+      "NSLocalNetworkUsageDescription": "VMic needs local network access to find and connect to receivers on your network.",
+      "NSBonjourServices": ["_vmic._tcp"]
+    }
+  },
+  "windows": {
+    "displayName": "VMic"
+  }
+}
